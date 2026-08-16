@@ -18,6 +18,7 @@
         'Invoke-CoResourceGraphQuery'
         'New-CoFinding'
         'Get-CoEstimatedMonthlyCost'
+        'Invoke-CoCostQuery'
         'New-CoHtmlReport'
         'Export-CoReport'
     )

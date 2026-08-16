@@ -194,6 +194,96 @@ function Get-CoEstimatedMonthlyCost {
     return [math]::Round($estimate, 2)
 }
 
+function Invoke-CoCostQuery {
+    <#
+    .SYNOPSIS
+        Runs an Azure Cost Management query and returns row objects.
+    .DESCRIPTION
+        Wraps the Cost Management Query REST API via Invoke-AzRestMethod so no
+        extra Az module is required. Handles nextLink paging and 429
+        throttling (Cost Management rate-limits aggressively), and maps the
+        columns/rows payload into PSCustomObjects.
+    .EXAMPLE
+        Invoke-CoCostQuery -Scope "/subscriptions/$subId" -From $from -To $to `
+            -Grouping @(@{ type = 'Dimension'; name = 'ServiceName' })
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Scope,
+        [Parameter(Mandatory = $true)][datetime]$From,
+        [Parameter(Mandatory = $true)][datetime]$To,
+
+        [Parameter()]
+        [ValidateSet('None', 'Daily', 'Monthly')]
+        [string]$Granularity = 'None',
+
+        # Each entry: @{ type = 'Dimension'|'TagKey'; name = '<dimension or tag>' }
+        [Parameter()][object[]]$Grouping = @(),
+
+        [Parameter()][ValidateRange(0, 10)][int]$MaxRetries = 4
+    )
+
+    if (-not (Get-Command -Name Invoke-AzRestMethod -ErrorAction SilentlyContinue)) {
+        throw [System.InvalidOperationException]::new(
+            'CoAuthError: Az.Accounts is not available. Install-Module Az.Accounts, then Connect-AzAccount.')
+    }
+
+    $body = @{
+        type       = 'ActualCost'
+        timeframe  = 'Custom'
+        timePeriod = @{
+            from = $From.ToString('yyyy-MM-ddT00:00:00+00:00')
+            to   = $To.ToString('yyyy-MM-ddT23:59:59+00:00')
+        }
+        dataset    = @{
+            granularity = $Granularity
+            aggregation = @{ totalCost = @{ name = 'Cost'; function = 'Sum' } }
+        }
+    }
+    if ($Grouping.Count -gt 0) {
+        $body.dataset['grouping'] = @($Grouping)
+    }
+
+    $path = "$Scope/providers/Microsoft.CostManagement/query?api-version=2023-11-01"
+    $results = [System.Collections.Generic.List[object]]::new()
+
+    while ($path) {
+        $attempt = 0
+        do {
+            $response = Invoke-AzRestMethod -Method POST -Path $path -Payload ($body | ConvertTo-Json -Depth 8)
+            if ($response.StatusCode -eq 429) {
+                $attempt++
+                if ($attempt -gt $MaxRetries) {
+                    throw "Cost Management throttled the request $MaxRetries times - aborting."
+                }
+                $wait = 15 * $attempt
+                Write-CoLog -Level Warn -Message "Cost Management throttled (429); retry $attempt/$MaxRetries in ${wait}s."
+                Start-Sleep -Seconds $wait
+            }
+        } while ($response.StatusCode -eq 429)
+
+        if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
+            throw "Cost Management query failed with HTTP $($response.StatusCode): $($response.Content)"
+        }
+
+        $payload = $response.Content | ConvertFrom-Json
+        $columns = @($payload.properties.columns.name)
+        foreach ($row in $payload.properties.rows) {
+            $obj = [ordered]@{}
+            for ($i = 0; $i -lt $columns.Count; $i++) {
+                $obj[$columns[$i]] = $row[$i]
+            }
+            $results.Add([pscustomobject]$obj)
+        }
+
+        # nextLink is absolute; Invoke-AzRestMethod -Path wants the relative part
+        $next = $payload.properties.nextLink
+        $path = if ($next) { ($next -replace '^https://[^/]+', '') } else { $null }
+    }
+
+    return $results
+}
+
 function New-CoHtmlReport {
     <#
     .SYNOPSIS
@@ -357,6 +447,7 @@ Export-ModuleMember -Function @(
     'Invoke-CoResourceGraphQuery'
     'New-CoFinding'
     'Get-CoEstimatedMonthlyCost'
+    'Invoke-CoCostQuery'
     'New-CoHtmlReport'
     'Export-CoReport'
 )
