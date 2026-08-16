@@ -1,0 +1,62 @@
+# CI pipeline - the same gates as GitHub Actions, for teams on Azure DevOps.
+# Ops cadence (scans, cleanup) runs in Azure Automation, not in CI; the
+# scheduled reporting pipeline lives in finops-report-pipeline.yml.
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Validate
+    displayName: 'Static validation'
+    jobs:
+      - job: powershell
+        displayName: 'Pester + PSScriptAnalyzer'
+        steps:
+          - pwsh: |
+              Install-Module Pester -MinimumVersion 6.0 -Force -Scope CurrentUser
+              Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+            displayName: 'Install test modules'
+
+          - pwsh: |
+              $r = Invoke-Pester ./tests -PassThru -Output Detailed
+              if ($r.FailedCount -gt 0) { exit 1 }
+            displayName: 'Pester (conformance + unit)'
+
+          - pwsh: |
+              $findings = @()
+              foreach ($p in './modules', './scripts', './runbooks') {
+                $findings += Invoke-ScriptAnalyzer -Path $p -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+              }
+              if ($findings) {
+                $findings | Format-Table RuleName, Severity, ScriptName, Line -AutoSize
+                exit 1
+              }
+              Write-Host 'PSSA: clean'
+            displayName: 'PSScriptAnalyzer gate'
+
+      - job: shell_data_terraform
+        displayName: 'shellcheck, JSON, terraform'
+        steps:
+          - script: shellcheck --external-sources azure-cli/*.sh
+            displayName: 'shellcheck'
+
+          - script: |
+              python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('policies/*.json')]; print('JSON OK')"
+            displayName: 'JSON parse check'
+
+          - script: |
+              set -euo pipefail
+              terraform -chdir=terraform fmt -check -recursive
+              terraform -chdir=terraform init -backend=false -input=false
+              terraform -chdir=terraform validate
+            displayName: 'terraform fmt + validate'

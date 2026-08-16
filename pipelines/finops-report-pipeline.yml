@@ -1,0 +1,59 @@
+# Monthly FinOps reporting pipeline: runs the waste scan and builds the
+# dashboard on the 1st of each month, publishing everything as artifacts.
+# Auth is OIDC workload identity federation via the service connection - the
+# identity needs Reader plus Cost Management Reader on the subscription.
+
+schedules:
+  - cron: '0 7 1 * *'
+    displayName: 'Monthly on the 1st, 07:00 UTC'
+    branches:
+      include:
+        - main
+    always: true
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - name: serviceConnection
+    value: sc-costopt-oidc
+
+jobs:
+  - job: report
+    displayName: 'Waste scan + FinOps dashboard'
+    steps:
+      - task: AzurePowerShell@5
+        displayName: 'Run waste scan'
+        inputs:
+          azureSubscription: $(serviceConnection)
+          azurePowerShellVersion: latestVersion
+          pwsh: true
+          ScriptType: InlineScript
+          Inline: |
+            Install-Module Az.ResourceGraph -Force -Scope CurrentUser
+            ./scripts/resource-analysis/Invoke-WasteScan.ps1 -OutputDirectory '$(Build.ArtifactStagingDirectory)'
+            if ($LASTEXITCODE -notin 0, 3, 5) { exit $LASTEXITCODE }
+            exit 0
+
+      - task: AzurePowerShell@5
+        displayName: 'Build FinOps dashboard'
+        inputs:
+          azureSubscription: $(serviceConnection)
+          azurePowerShellVersion: latestVersion
+          pwsh: true
+          ScriptType: InlineScript
+          Inline: |
+            $waste = Join-Path '$(Build.ArtifactStagingDirectory)' 'waste-scan-latest.csv'
+            $params = @{ OutputDirectory = '$(Build.ArtifactStagingDirectory)' }
+            if (Test-Path $waste) { $params['WasteReportPath'] = $waste }
+            ./scripts/cost-reporting/New-FinOpsDashboard.ps1 @params
+            if ($LASTEXITCODE -notin 0, 5) { exit $LASTEXITCODE }
+            exit 0
+
+      - publish: '$(Build.ArtifactStagingDirectory)'
+        artifact: finops-monthly-report
+        condition: always()
+        displayName: 'Publish report artifacts'

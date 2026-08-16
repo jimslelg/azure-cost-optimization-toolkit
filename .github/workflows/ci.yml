@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  powershell:
+    name: Pester + PSScriptAnalyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install test modules
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 6.0 -Force -Scope CurrentUser
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+
+      - name: Pester (conformance + unit, no Az required)
+        shell: pwsh
+        run: |
+          $r = Invoke-Pester ./tests -PassThru -Output Detailed
+          if ($r.FailedCount -gt 0) { exit 1 }
+
+      - name: PSScriptAnalyzer gate
+        shell: pwsh
+        run: |
+          $findings = @()
+          foreach ($p in './modules', './scripts', './runbooks') {
+            $findings += Invoke-ScriptAnalyzer -Path $p -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+          }
+          if ($findings) {
+            $findings | Format-Table RuleName, Severity, ScriptName, Line -AutoSize
+            exit 1
+          }
+          Write-Host 'PSSA: clean'
+
+  shell-and-data:
+    name: shellcheck + JSON/KQL sanity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: shellcheck --external-sources azure-cli/*.sh
+
+      - name: JSON parse check
+        run: |
+          python3 - <<'EOF'
+          import json, glob, sys
+          failures = []
+          for f in glob.glob('policies/*.json'):
+              try:
+                  json.load(open(f))
+              except Exception as e:
+                  failures.append(f"{f}: {e}")
+          if failures:
+              print("\n".join(failures)); sys.exit(1)
+          print("JSON OK")
+          EOF
+
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.5.7'
+
+      - name: fmt / validate
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
