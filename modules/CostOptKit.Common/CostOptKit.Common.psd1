@@ -19,6 +19,7 @@
         'New-CoFinding'
         'Get-CoEstimatedMonthlyCost'
         'Invoke-CoCostQuery'
+        'Get-CoMetricAverage'
         'New-CoHtmlReport'
         'Export-CoReport'
     )

@@ -1,0 +1,7 @@
+// Public IP addresses associated with nothing
+Resources
+| where type =~ 'microsoft.network/publicipaddresses'
+| where isnull(properties.ipConfiguration) and isnull(properties.natGateway)
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name),
+    allocationMethod = tostring(properties.publicIPAllocationMethod)

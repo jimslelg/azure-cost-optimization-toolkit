@@ -169,7 +169,7 @@ function Get-CoEstimatedMonthlyCost {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('ManagedDisk', 'Snapshot', 'PublicIp', 'LoadBalancer', 'StorageAccountBase')]
+        [ValidateSet('ManagedDisk', 'Snapshot', 'PublicIp', 'LoadBalancer', 'StorageAccountBase', 'IdleVm', 'AppServicePlan')]
         [string]$Kind,
 
         [Parameter()][string]$Sku = 'Default',
@@ -186,6 +186,17 @@ function Get-CoEstimatedMonthlyCost {
             $SizeGB * $perGb
         }
         'Snapshot'           { $SizeGB * $prices.SnapshotPerGB }
+        'IdleVm' {
+            $cores = $prices.VmCoreMap[$Sku]
+            if (-not $cores) { $cores = $prices.VmCoreMap['Default'] }
+            $cores * $prices.VmPerCoreMonthly
+        }
+        'AppServicePlan' {
+            $tierLetter = if ($Sku) { $Sku.Substring(0, 1).ToUpper() } else { 'Default' }
+            $monthly = $prices.AppServicePlanMonthly[$tierLetter]
+            if (-not $monthly) { $monthly = $prices.AppServicePlanMonthly['Default'] }
+            $monthly
+        }
         'PublicIp'           { $prices.PublicIpStandard }
         'LoadBalancer'       { $prices.LoadBalancerStandard }
         'StorageAccountBase' { $prices.StorageAccountBase }
@@ -282,6 +293,50 @@ function Invoke-CoCostQuery {
     }
 
     return $results
+}
+
+function Get-CoMetricAverage {
+    <#
+    .SYNOPSIS
+        Average value of an Azure Monitor platform metric over a lookback window.
+    .DESCRIPTION
+        Calls the Azure Monitor metrics REST API via Invoke-AzRestMethod (no
+        Az.Monitor dependency) and averages the returned time series. Returns
+        $null when the resource has no data for the window - callers decide
+        whether "no data" counts as idle.
+    .EXAMPLE
+        Get-CoMetricAverage -ResourceId $vm.id -MetricName 'Percentage CPU' -LookbackDays 14
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ResourceId,
+        [Parameter(Mandatory = $true)][string]$MetricName,
+        [Parameter()][ValidateRange(1, 90)][int]$LookbackDays = 14,
+        [Parameter()][string]$Interval = 'PT1H'
+    )
+
+    if (-not (Get-Command -Name Invoke-AzRestMethod -ErrorAction SilentlyContinue)) {
+        throw [System.InvalidOperationException]::new(
+            'CoAuthError: Az.Accounts is not available. Install-Module Az.Accounts, then Connect-AzAccount.')
+    }
+
+    $to = (Get-Date).ToUniversalTime()
+    $from = $to.AddDays(-$LookbackDays)
+    $timespan = '{0:yyyy-MM-ddTHH:mm:ssZ}/{1:yyyy-MM-ddTHH:mm:ssZ}' -f $from, $to
+    $encodedMetric = [uri]::EscapeDataString($MetricName)
+    $path = "$ResourceId/providers/microsoft.insights/metrics?api-version=2023-10-01" +
+        "&metricnames=$encodedMetric&timespan=$timespan&interval=$Interval&aggregation=average"
+
+    $response = Invoke-AzRestMethod -Method GET -Path $path
+    if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
+        throw "Metrics query for '$MetricName' on $ResourceId failed with HTTP $($response.StatusCode): $($response.Content)"
+    }
+
+    $payload = $response.Content | ConvertFrom-Json
+    $points = @($payload.value.timeseries.data | Where-Object { $null -ne $_.average })
+    if ($points.Count -eq 0) { return $null }
+
+    return [math]::Round((($points | Measure-Object -Property average -Average).Average), 2)
 }
 
 function New-CoHtmlReport {
@@ -448,6 +503,7 @@ Export-ModuleMember -Function @(
     'New-CoFinding'
     'Get-CoEstimatedMonthlyCost'
     'Invoke-CoCostQuery'
+    'Get-CoMetricAverage'
     'New-CoHtmlReport'
     'Export-CoReport'
 )

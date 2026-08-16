@@ -1,0 +1,6 @@
+// App Service plans hosting zero sites
+Resources
+| where type =~ 'microsoft.web/serverfarms'
+| where toint(properties.numberOfSites) == 0
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name), tier = tostring(sku.tier)

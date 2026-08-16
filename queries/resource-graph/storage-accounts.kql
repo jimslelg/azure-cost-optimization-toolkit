@@ -1,0 +1,7 @@
+// All storage accounts, for capacity/transaction analysis by the script
+Resources
+| where type =~ 'microsoft.storage/storageaccounts'
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name),
+    kind,
+    creationTime = todatetime(properties.creationTime)

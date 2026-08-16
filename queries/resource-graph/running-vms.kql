@@ -1,0 +1,8 @@
+// Running VMs with size and OS, for idle-CPU analysis (metrics checked by the script)
+Resources
+| where type =~ 'microsoft.compute/virtualmachines'
+| extend powerState = tostring(properties.extended.instanceView.powerState.code)
+| where powerState =~ 'PowerState/running'
+| project id, name, resourceGroup, subscriptionId, location,
+    vmSize = tostring(properties.hardwareProfile.vmSize),
+    osType = tostring(properties.storageProfile.osDisk.osType)

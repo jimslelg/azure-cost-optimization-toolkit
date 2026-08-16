@@ -1,0 +1,8 @@
+// Load balancers with no backend instances or no rules - paying for nothing
+Resources
+| where type =~ 'microsoft.network/loadbalancers'
+| extend backendPools = array_length(properties.backendAddressPools),
+    rules = array_length(properties.loadBalancingRules)
+| where backendPools == 0 or rules == 0
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name), backendPools, rules

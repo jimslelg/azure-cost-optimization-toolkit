@@ -1,0 +1,8 @@
+// Managed disks not attached to any VM
+Resources
+| where type =~ 'microsoft.compute/disks'
+| where properties.diskState =~ 'Unattached' and isempty(managedBy)
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name),
+    sizeGb = toint(properties.diskSizeGB),
+    timeCreated = todatetime(properties.timeCreated)

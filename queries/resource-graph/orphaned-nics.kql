@@ -1,0 +1,6 @@
+// NICs attached to no VM, private endpoint, or NetApp volume
+Resources
+| where type =~ 'microsoft.network/networkinterfaces'
+| where isnull(properties.virtualMachine) and isnull(properties.privateEndpoint)
+| where isempty(tostring(properties.hostedWorkloads)) or array_length(properties.hostedWorkloads) == 0
+| project id, name, resourceGroup, subscriptionId, location

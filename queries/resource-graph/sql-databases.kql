@@ -1,0 +1,6 @@
+// User SQL databases (system db excluded), for idle-CPU analysis by the script
+Resources
+| where type =~ 'microsoft.sql/servers/databases'
+| where name !~ 'master'
+| project id, name, resourceGroup, subscriptionId, location,
+    skuName = tostring(sku.name), tier = tostring(sku.tier)

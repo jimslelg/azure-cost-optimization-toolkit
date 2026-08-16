@@ -1,0 +1,8 @@
+// Snapshots older than the age threshold (token replaced by the calling script)
+Resources
+| where type =~ 'microsoft.compute/snapshots'
+| extend timeCreated = todatetime(properties.timeCreated)
+| where timeCreated < ago({{AgeDays}}d)
+| project id, name, resourceGroup, subscriptionId, location,
+    sizeGb = toint(properties.diskSizeGB), timeCreated,
+    sourceResourceId = tostring(properties.creationData.sourceResourceId)
